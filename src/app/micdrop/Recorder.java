@@ -16,6 +16,8 @@ final class Recorder {
 
   Recorder(Context c, Listener l){ context=c; listener=l; am=(AudioManager)c.getSystemService(Context.AUDIO_SERVICE); }
 
+  static int kind(AudioDeviceInfo d){ return usb(d)?2:bt(d)?1:0; }
+  int currentKind(){ return device==null?-1:kind(device); }
   static boolean usb(AudioDeviceInfo d){ return d.getType()==AudioDeviceInfo.TYPE_USB_DEVICE || d.getType()==AudioDeviceInfo.TYPE_USB_HEADSET; }
   static boolean bt(AudioDeviceInfo d){ return d.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO || d.getType()==26; }
 
@@ -24,11 +26,14 @@ final class Recorder {
     AudioDeviceInfo found=null;
     for(AudioDeviceInfo d: am.getDevices(AudioManager.GET_DEVICES_INPUTS)){
       if(usb(d)) return d;
-      if(bt(d) && found==null) found=d;
+      if(bt(d) && (found==null || !bt(found))) found=d;
+      if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC && found==null) found=d;
     }
     return found;
   }
-  String describe(){ return device==null?null:(usb(device)?"USB receiver: ":"Bluetooth: ")+device.getProductName()+", "+rate/1000+" kHz"; }
+  String describe(){ if(device==null) return null;
+    if(kind(device)==0) return "Phone mic (may sound muffled or noisy)";
+    return (usb(device)?"USB receiver: ":"Bluetooth: ")+device.getProductName()+", "+rate/1000+" kHz"; }
   boolean ready(){ return running; }
   boolean onUsb(){ return device!=null && usb(device); }
   /** True while the mic in use is still connected. */
@@ -41,12 +46,12 @@ final class Recorder {
 
   void start(){
     stop(); device=find(); if(device==null) return;
-    rate = usb(device)?48000:16000;
+    rate = bt(device)?16000:48000;
     if(bt(device)) route(true);
     final AudioRecord r;
     try {
       int size = Math.max(AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT), rate);
-      r = new AudioRecord(usb(device)?MediaRecorder.AudioSource.MIC:MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+      r = new AudioRecord(bt(device)?MediaRecorder.AudioSource.VOICE_COMMUNICATION:MediaRecorder.AudioSource.MIC,
           rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size*2);
       r.setPreferredDevice(device); r.startRecording();
     } catch(Exception e){ listener.failed("Couldn't open the mic. "+e.getMessage()); return; }
@@ -57,7 +62,7 @@ final class Recorder {
         int n = r.read(buf,0,buf.length);
         if(n<=0){ fail("The mic stopped sending audio."); break; }
         AudioDeviceInfo now = r.getRoutedDevice();
-        if(now!=null && !(usb(device)?usb(now):bt(now))){ if(++wrong>15){ fail("The phone switched to another mic."); break; } continue; }
+        if(now!=null && kind(now)!=kind(device)){ if(++wrong>15){ fail("The phone switched to another mic."); break; } continue; }
         wrong=0;
         byte[] done = new byte[n]; int peak=0; boolean clip=false;
         double w=2*Math.PI*100/rate, alpha=Math.sin(w)/Math.sqrt(2), c=Math.cos(w), a0=1+alpha, b0=(1+c)/2/a0;

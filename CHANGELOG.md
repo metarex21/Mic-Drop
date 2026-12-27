@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7
+- Record audio toggle; phone mic as last choice
+- Audio continues with the screen locked
+- VBO and FIT export, share and delete
+- G-force calibration, time offset, camera reconnect
+
 ## 0.6
 - Background GPS and motion logging
 - Sessions list and GPX export

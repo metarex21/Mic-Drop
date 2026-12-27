@@ -41,9 +41,11 @@ public class Main extends Activity {
     connect = pill("Connect", true, new View.OnClickListener(){ public void onClick(View v){
       if(gatt!=null||scanning){ close(); say("Camera disconnected."); } else start(); }}); cam.addView(connect);
     LinearLayout gps = card(home); gps.addView(label("GPS")); gpsText=text("Waiting for location",13,GREY); gps.addView(gpsText);
+    audioHome=audioSwitch(); home.addView(audioHome,-1,dp(48)); sourceText=text("",12,GREY); home.addView(sourceText);
+    gDir=text("",12,GREY); home.addView(gDir); home.addView(pill("Calibrate g-force",false,new View.OnClickListener(){ public void onClick(View v){ calibrate(); }}));
     speedText = text("0",64,WHITE); speedText.setTypeface(null,1); speedText.setGravity(Gravity.CENTER); home.addView(speedText);
     gText = text("km/h",14,GREY); gText.setGravity(Gravity.CENTER); home.addView(gText);
-    LinearLayout m = card(sound); m.addView(label("Phone mic")); micText=text("",13,GREY); m.addView(micText);
+    audioPage=audioSwitch(); sound.addView(audioPage,-1,dp(48)); LinearLayout m = card(sound); m.addView(label("Phone mic")); micText=text("",13,GREY); m.addView(micText);
     meter = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); tint(false); m.addView(meter,-1,dp(12));
     clipText = text("",12,RED); m.addView(clipText);
     timer = text("00:00",48,WHITE); timer.setGravity(Gravity.CENTER); home.addView(timer);
@@ -62,6 +64,11 @@ public class Main extends Activity {
     sound.addView(pill("Pair a Bluetooth mic", false, new View.OnClickListener(){ public void onClick(View v){
       startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }}));
     setup.addView(label("Activity")); setup.addView(text("Sets the fastest speed treated as real when exporting.",12,GREY)); setup.addView(activityPicker());
+    setup.addView(text("Time offset for exports, in seconds (+ or -)",12,GREY));
+    final EditText off=new EditText(this); off.setTextColor(WHITE); off.setInputType(4098); off.setText(String.valueOf(prefs.getInt("offset",0))); setup.addView(off);
+    off.addTextChangedListener(new android.text.TextWatcher(){ public void beforeTextChanged(CharSequence c,int a,int b,int d){} public void onTextChanged(CharSequence c,int a,int b,int d){}
+      public void afterTextChanged(android.text.Editable e){ int v=0; try{ v=Integer.parseInt(e.toString()); }catch(Exception ignored){} prefs.edit().putInt("offset",v).apply(); }});
+    setup.addView(pill("Battery settings (choose Unrestricted)",false,new View.OnClickListener(){ public void onClick(View v){ battery(); }}));
     setup.addView(pill("Save log", false, new View.OnClickListener(){ public void onClick(View v){
       String name = history.saveToDownloads();
       Toast.makeText(Main.this, name==null?"Couldn't save the log":"Saved to Downloads: "+name, Toast.LENGTH_LONG).show(); }}));
@@ -88,28 +95,31 @@ public class Main extends Activity {
     mic = new Recorder(this, new Recorder.Listener(){
       public void level(int p, boolean clipped){ meter.setProgress(p);
         if(clipped){ tint(true); clipText.setText("Clipped. Lower the gain on the mic or here."); } }
-      public void failed(String why){ stopAudio(); mic.stop(); showMic(); draw(); say(why); }});
+      public void failed(String why){ boolean was=mic.recording(); stopAudio(); mic.stop(); openMic(); draw();
+        if(was && Telemetry.active && ++retries<4){ startAudio(); say(why+" Continuing in a new file."); } else say(why); }});
     ((android.media.AudioManager)getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(new android.media.AudioDeviceCallback(){
       public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d){
-        if(mic.recording()) return;
-        for(android.media.AudioDeviceInfo x:d) if(x.isSource() && (!mic.ready() || (Recorder.usb(x) && !mic.onUsb()))){ openMic(); break; } }
+        if(!mic.recording()) for(android.media.AudioDeviceInfo x:d) if(x.isSource() && (!mic.ready() || Recorder.kind(x)>mic.currentKind())){ openMic(); break; } }
       public void onAudioDevicesRemoved(android.media.AudioDeviceInfo[] d){
-        for(android.media.AudioDeviceInfo x:d) if(x.isSource() && (Recorder.usb(x)||Recorder.bt(x))){
-          if(mic.present()) return; boolean lost=mic.recording(); stopAudio(); openMic(); if(lost) say("A mic disconnected. Phone audio stopped and was saved."); return; }
+        if(!mic.ready() || mic.present()) return;
+        boolean was=mic.recording(); stopAudio(); openMic();
+        if(was){ startAudio(); say("Mic disconnected. Saved that file and continued on the next mic."); }
       }}, ui);
     int saved=prefs.getInt("gain",0); gain.setProgress(saved==-12?1:0); gain.setProgress(saved+12); mic.gainDb=prefs.getInt("gain",0);
     lowCut.setChecked(prefs.getBoolean("cut",false));
     draw();
   }
-  protected void onStart(){ super.onStart(); openMic(); watch(true); ui.post(refresh); }
-  protected void onStop(){ if(mic.recording()){ stopAudio(); say("Phone audio stopped because Mic Drop left the screen."); } mic.stop(); watch(false); ui.removeCallbacks(refresh); super.onStop(); }
+  protected void onStart(){ super.onStart(); visible=true; if(!mic.recording()) openMic(); watch(true); watchG(true); ui.post(refresh); }
+  public void onBackPressed(){ if(Telemetry.active) moveTaskToBack(true); else super.onBackPressed(); }
+  protected void onStop(){ visible=false; if(!mic.recording()) mic.stop(); watch(false); watchG(false); ui.removeCallbacks(refresh); super.onStop(); }
   void openMic(){
     if(checkSelfPermission("android.permission.RECORD_AUDIO")==0) mic.start();
     showMic();
   }
   void showMic(){ String d=mic.ready()?mic.describe():null; micText.setText(d!=null?d:"No external mic. Plug in the receiver or pair a mic, and allow the microphone."); if(d==null) meter.setProgress(0); }
   void startAudio(){
-    if(mic.recording()) return;
+    if(mic.recording() || !wantAudio()) return;
+    if(!mic.ready()) openMic();
     if(!mic.beginTake()){ say("Phone audio is not recording. Check the mic."); return; }
     tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); draw();
   }
@@ -158,22 +168,96 @@ public class Main extends Activity {
     if(files==null || files.length==0){ sessions.addView(text("Your recordings will appear here.",13,GREY)); return; }
     java.util.Arrays.sort(files,java.util.Collections.reverseOrder());
     for(final java.io.File f:files)
-      sessions.addView(pill(f.getName().replace("session-","").replace(".csv","")+"   Export GPX",false,new View.OnClickListener(){ public void onClick(View v){
-        if(Telemetry.active){ say("Stop recording before exporting."); return; }
-        String result;
-        try { result=Telemetry.exportGpx(Main.this,f,LIMITS[getSharedPreferences("sound",0).getInt("activity",0)]); }
-        catch(Exception e){ result="Export failed: "+e.getMessage(); }
-        new AlertDialog.Builder(Main.this).setMessage(result).setPositiveButton("OK",null).show(); }}));
+      sessions.addView(pill(f.getName().replace("session-","").replace(".csv",""),false,new View.OnClickListener(){ public void onClick(View v){
+        if(Telemetry.active){ say("Stop recording first."); return; }
+        new AlertDialog.Builder(Main.this).setItems(new String[]{"Export GPX","Export VBO","Export FIT","Delete session"},new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){
+          if(i<3) export(f,new String[]{"gpx","vbo","fit"}[i]);
+          else new AlertDialog.Builder(Main.this).setMessage("Delete this session?").setNegativeButton("Cancel",null)
+            .setPositiveButton("Delete",new DialogInterface.OnClickListener(){ public void onClick(DialogInterface x,int y){ f.delete(); listSessions(); }}).show();
+        }}).show(); }}));
+  }
+  void export(java.io.File f,String type){
+    SharedPreferences pr=getSharedPreferences("sound",0);
+    try {
+      List<double[]> pts=Formats.read(f,LIMITS[pr.getInt("activity",0)],pr.getInt("offset",0)*1000L);
+      if(pts.isEmpty()){ say("No usable GPS points in this session."); return; }
+      byte[] bytes=type.equals("gpx")?Formats.gpx(pts):type.equals("vbo")?Formats.vbo(pts):Formats.fit(pts);
+      String name=f.getName().replace(".csv","."+type);
+      ContentValues cv=new ContentValues(); cv.put("_display_name",name); cv.put("mime_type","application/octet-stream");
+      final android.net.Uri uri=getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,cv);
+      try(java.io.OutputStream o=getContentResolver().openOutputStream(uri)){ o.write(bytes); }
+      new AlertDialog.Builder(this).setMessage(String.format("Saved %s to Downloads. %.2f km, %d points.",name,pts.get(pts.size()-1)[10]/1000,pts.size()))
+        .setNegativeButton("Done",null).setPositiveButton("Share",new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){
+          startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"Share session")); }}).show();
+    } catch(Exception e){ say("Export failed: "+e.getMessage()); }
+  }
+  Switch audioHome,audioPage; TextView sourceText,gDir; BluetoothDevice target; int retries; boolean asked;
+  boolean wantAudio(){ return getSharedPreferences("sound",0).getBoolean("audio",true); }
+  Switch audioSwitch(){
+    Switch w=new Switch(this); w.setText("Record audio"); w.setTextColor(WHITE); w.setTextSize(16); w.setChecked(wantAudio());
+    w.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){ public void onCheckedChanged(CompoundButton b,boolean on){
+      getSharedPreferences("sound",0).edit().putBoolean("audio",on).apply();
+      if(audioHome!=null && audioPage!=null){ audioHome.setChecked(on); audioPage.setChecked(on); } }});
+    return w;
+  }
+  void battery(){ startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))); }
+  /** Step 1 averages gravity while still. Step 2 takes the first firm push as forward. */
+  void calibrate(){
+    if(Telemetry.active){ say("Stop recording before calibrating."); return; }
+    final android.hardware.SensorManager sm=getSystemService(android.hardware.SensorManager.class);
+    say("Hold still for 3 seconds.");
+    final double[] up=new double[3], fwd=new double[3]; final long begin=SystemClock.elapsedRealtime();
+    sm.registerListener(new android.hardware.SensorEventListener(){
+      int step=1, pushes=0;
+      public void onAccuracyChanged(android.hardware.Sensor a,int b){}
+      public void onSensorChanged(android.hardware.SensorEvent e){
+        long t=SystemClock.elapsedRealtime()-begin;
+        if(t>40000){ sm.unregisterListener(this); say("Calibration timed out. Try again."); return; }
+        boolean gravity=e.sensor.getType()==android.hardware.Sensor.TYPE_GRAVITY;
+        if(step==1){
+          if(gravity) for(int i=0;i<3;i++) up[i]+=e.values[i];
+          if(t>3000){ unit(up); step=2; say("Now drive straight and speed up gently."); }
+        } else if(!gravity){
+          double along=e.values[0]*up[0]+e.values[1]*up[1]+e.values[2]*up[2]; double[] h=new double[3]; double size=0;
+          for(int i=0;i<3;i++){ h[i]=e.values[i]-along*up[i]; size+=h[i]*h[i]; }
+          if(Math.sqrt(size)>1.2){ for(int i=0;i<3;i++) fwd[i]+=h[i]; pushes++; }
+          if(pushes>=40){ sm.unregisterListener(this); unit(fwd);
+            String cal=String.format(Locale.US,"%f,%f,%f,%f,%f,%f",fwd[0],fwd[1],fwd[2],fwd[1]*up[2]-fwd[2]*up[1],fwd[2]*up[0]-fwd[0]*up[2],fwd[0]*up[1]-fwd[1]*up[0]);
+            getSharedPreferences("sound",0).edit().putString("cal",cal).apply(); say("Calibrated."); watchG(true); }
+        }
+      }
+      void unit(double[] v){ double n=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); if(n>0) for(int i=0;i<3;i++) v[i]/=n; }
+      { sm.registerListener(this,sm.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY),40000);
+        sm.registerListener(this,sm.getDefaultSensor(android.hardware.Sensor.TYPE_LINEAR_ACCELERATION),40000); }
+    },sm.getDefaultSensor(android.hardware.Sensor.TYPE_GRAVITY),40000);
+  }
+  final android.hardware.SensorEventListener gLive=new android.hardware.SensorEventListener(){
+    public void onAccuracyChanged(android.hardware.Sensor a,int b){}
+    public void onSensorChanged(android.hardware.SensorEvent e){
+      String cal=getSharedPreferences("sound",0).getString("cal",null);
+      if(cal==null){ gDir.setText("G-force direction not calibrated"); return; }
+      String[] c=cal.split(","); double f=0,r=0;
+      for(int i=0;i<3;i++){ f+=e.values[i]*Double.parseDouble(c[i])/9.80665; r+=e.values[i]*Double.parseDouble(c[i+3])/9.80665; }
+      gDir.setText(String.format("Forward %+.2f g   Right %+.2f g",f,r));
+    }};
+  void watchG(boolean on){
+    android.hardware.SensorManager sm=getSystemService(android.hardware.SensorManager.class); sm.unregisterListener(gLive);
+    if(on) sm.registerListener(gLive,sm.getDefaultSensor(android.hardware.Sensor.TYPE_LINEAR_ACCELERATION),200000);
   }
   boolean startSession(){
     if(Telemetry.active) return true;
     if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0){
       requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.RECORD_AUDIO","android.permission.POST_NOTIFICATIONS"},2);
       say("Allow precise location, then tap Record."); return false; }
-    try { startForegroundService(new Intent(this,Telemetry.class)); } catch(Exception e){ say("Couldn't start logging."); return false; }
+    Intent service=new Intent(this,Telemetry.class).putExtra("mic",wantAudio() && checkSelfPermission("android.permission.RECORD_AUDIO")==0)
+      .putExtra("vehicle",getSharedPreferences("sound",0).getInt("activity",0)!=2);
+    if(!asked && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())){ asked=true;
+      new AlertDialog.Builder(this).setMessage("Samsung may stop long recordings. After this session, set Mic Drop's battery use to Unrestricted in Settings here.").setPositiveButton("OK",null).show(); }
+    try { startForegroundService(service); } catch(Exception e){ say("Couldn't start logging."); return false; }
     note("Session started"); return true;
   }
-  void stopSession(){ stopAudio(); if(Telemetry.active){ stopService(new Intent(this,Telemetry.class)); say("Session saved."); } }
+  boolean visible;
+  void stopSession(){ stopAudio(); if(!visible && mic!=null) mic.stop(); if(Telemetry.active){ stopService(new Intent(this,Telemetry.class)); say("Session saved."); } }
   static final int BG=0xff000000, CARD=0xff121212, WHITE=0xffffffff, GREY=0xffa7a7a7, MINT=0xff5ee6b5, RED=0xffff453a;
   SeekBar gain; Switch lowCut; TextView clipText;
   int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density); }
@@ -197,7 +281,8 @@ public class Main extends Activity {
     rec.setTextColor(usable&&!on?BG:WHITE); rec.setText(on?"Stop":"Record");
     connect.setText(scanning?"Cancel":gatt!=null?"Disconnect":"Connect");
     if(!ready) camText.setText("Not connected");
-    gain.setEnabled(!audio); lowCut.setEnabled(!audio);
+    gain.setEnabled(!audio); lowCut.setEnabled(!audio); audioHome.setEnabled(!on); audioPage.setEnabled(!on);
+    sourceText.setText(!wantAudio()?"Audio off":mic!=null&&mic.ready()?mic.describe():"Allow the microphone to record audio");
   }
 
   void start(){
@@ -224,7 +309,7 @@ public class Main extends Activity {
     status.setText("Choose your camera.");
     new AlertDialog.Builder(Main.this).setTitle("Choose your camera")
       .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){
-        camera = list.get(i).getAddress(); say("Connecting…");
+        target = list.get(i); camera = list.get(i).getAddress(); say("Connecting…");
         ui.postDelayed(timeout,15000);
         gatt = list.get(i).connectGatt(Main.this,false,cb,BluetoothDevice.TRANSPORT_LE); draw(); }})
       .setNegativeButton("Cancel",null).show();
@@ -233,7 +318,7 @@ public class Main extends Activity {
   void stopScan(){ if(scanning){ scanning=false; scanner.stopScan(found); } }
   void close(){ ui.removeCallbacks(timeout); ui.removeCallbacks(choose); stopScan(); if(gatt!=null){ gatt.close(); gatt=null; }
     ready=false; recording=false; lastState=-1; rx.reset(); draw(); }
-  protected void onDestroy(){ close(); super.onDestroy(); }
+  protected void onDestroy(){ stopSession(); mic.stop(); close(); super.onDestroy(); }
 
   final ScanCallback found = new ScanCallback(){
     public void onScanResult(int t, ScanResult r){
@@ -254,7 +339,9 @@ public class Main extends Activity {
       ui.post(new Runnable(){ public void run(){
         if(g!=gatt) return;
         if(s==BluetoothProfile.STATE_CONNECTED){ if(!g.requestMtu(247)) g.discoverServices(); }
-        else if(s==BluetoothProfile.STATE_DISCONNECTED){ close(); say("Camera disconnected (code "+st+")."+(mic.recording()?" Phone audio is still recording.":"")); }
+        else if(s==BluetoothProfile.STATE_DISCONNECTED){ boolean again=ready && target!=null; close();
+          if(again){ gatt=target.connectGatt(Main.this,true,cb,BluetoothDevice.TRANSPORT_LE); say("Camera link lost. Reconnecting…"); draw(); }
+          else say("Camera disconnected (code "+st+")."); }
       }});
     }
     public void onMtuChanged(BluetoothGatt g,int m,int s){ g.discoverServices(); }
@@ -308,8 +395,8 @@ public class Main extends Activity {
   void record(){
     if(recording || mic.recording() || Telemetry.active){ stopSession(); if(ready && recording) command(1); return; }
     if(!startSession()) return;
-    if(mic.ready()) startAudio();
-    say(mic.ready()?"Recording":"Logging. No external mic, so no phone audio.");
+    retries=0; startAudio();
+    say(mic.recording()?"Recording":"Logging without phone audio.");
     if(ready){ command(0);
       ui.postDelayed(new Runnable(){ public void run(){ if(ready && !recording && Telemetry.active) say("The camera hasn't started. Check it."); }},5000); }
   }
@@ -353,7 +440,7 @@ public class Main extends Activity {
     } else if(set==0x1D && cmd==0x02 && p.length>=38){
       if((p[1]&255)!=lastState){ lastState=p[1]&255; history.add("Camera mode "+(p[0]&255)+", state "+lastState); }
       boolean now = p[1]==3;
-      if(now!=recording){ recording=now; note(now?"Camera started recording":"Camera stopped recording"); if(now){ startSession(); startAudio(); } else stopSession(); draw(); }
+      if(now!=recording){ recording=now; note(now?"Camera started recording":"Camera stopped recording"); if(now){ if(Telemetry.active || (visible && startSession())) startAudio(); else if(!visible) note("Camera started while the app was hidden; phone not recording"); } else stopSession(); draw(); }
       camText.setText((model==0xFF33?"Osmo Action 4":model==0xFF44?"Osmo Action 5 Pro":model==0xFF55?"Osmo Action 6":"DJI camera")+(recording?" recording":" ready")+", battery "+(p[37]&255)+"%");
     } else if(set==0x1D && cmd==0x03 && p.length>0) note("Camera reply to record command: "+(p[0]&255));
   }
