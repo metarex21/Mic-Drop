@@ -9,7 +9,9 @@ public class Main extends Activity {
   BluetoothGatt gatt; BluetoothLeScanner scanner; BluetoothGattCharacteristic tx;
   final ByteArrayOutputStream rx = new ByteArrayOutputStream();
   boolean ready, recording, scanning; int lastState = -1; AppLog history; int seq = 1, code;
-  static final int DEVICE = 0x12345678;
+  String camera;
+  final LinkedHashMap<String,BluetoothDevice> cameras = new LinkedHashMap<>();
+  final List<String> labels = new ArrayList<>();
 
   static UUID id(String s){ return UUID.fromString("0000"+s+"-0000-1000-8000-00805f9b34fb"); }
 
@@ -59,17 +61,29 @@ public class Main extends Activity {
     if(!need.isEmpty()){ requestPermissions(need.toArray(new String[0]),1); return; }
     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
     if(a==null || !a.isEnabled()){ say("Turn on Bluetooth, then tap Connect camera."); return; }
-    close(); scanner = a.getBluetoothLeScanner(); scanning = true; say("Looking for your camera…");
+    close(); cameras.clear(); labels.clear(); scanner = a.getBluetoothLeScanner(); scanning = true; say("Looking for cameras…");
     scanner.startScan(null, new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), found);
-    ui.postDelayed(timeout, 15000);
+    ui.postDelayed(choose, 6000);
   }
   public void onRequestPermissionsResult(int r,String[] p,int[] g){
     for(int x:g) if(x!=0){ say("Allow Nearby devices and Location in app settings."); return; }
     if(g.length>0) start();
   }
+  final Runnable choose = new Runnable(){ public void run(){
+    stopScan();
+    if(cameras.isEmpty()){ say("No camera found. Turn it on, close DJI Mimo, then try again."); return; }
+    final List<BluetoothDevice> list = new ArrayList<>(cameras.values());
+    status.setText("Choose your camera.");
+    new AlertDialog.Builder(Main.this).setTitle("Choose your camera")
+      .setItems(labels.toArray(new String[0]), new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){
+        camera = list.get(i).getAddress(); say("Connecting…");
+        ui.postDelayed(timeout,15000);
+        gatt = list.get(i).connectGatt(Main.this,false,cb,BluetoothDevice.TRANSPORT_LE); }})
+      .setNegativeButton("Cancel",null).show();
+  }};
   final Runnable timeout = new Runnable(){ public void run(){ if(!ready){ close(); say("No connection. Keep the camera on and close by, close DJI Mimo, then try again."); }}};
   void stopScan(){ if(scanning){ scanning=false; scanner.stopScan(found); } }
-  void close(){ ui.removeCallbacks(timeout); stopScan(); if(gatt!=null){ gatt.close(); gatt=null; }
+  void close(){ ui.removeCallbacks(timeout); ui.removeCallbacks(choose); stopScan(); if(gatt!=null){ gatt.close(); gatt=null; }
     ready=false; recording=false; lastState=-1; rx.reset(); draw(); }
   protected void onDestroy(){ close(); super.onDestroy(); }
 
@@ -78,8 +92,11 @@ public class Main extends Activity {
       if(!scanning || r.getScanRecord()==null) return;
       byte[] m = r.getScanRecord().getManufacturerSpecificData(0x08AA);
       if(m==null || m.length<3 || (m[2]&255)!=0xFA) return;
-      stopScan(); say("Camera found. Connecting…");
-      gatt = r.getDevice().connectGatt(Main.this,false,cb,BluetoothDevice.TRANSPORT_LE);
+      BluetoothDevice dev = r.getDevice();
+      if(cameras.containsKey(dev.getAddress())) return;
+      cameras.put(dev.getAddress(), dev);
+      String name = r.getScanRecord().getDeviceName();
+      labels.add((name==null?"DJI camera "+cameras.size():name)+"  ("+r.getRssi()+" dBm)");
     }
     public void onScanFailed(int e){ say("Scan failed ("+e+"). Toggle Bluetooth and retry."); }
   };
@@ -111,17 +128,32 @@ public class Main extends Activity {
   void send(int set,int cmd,int type,byte[] payload,int s){
     if(gatt==null || tx==null) return;
     tx.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE);
-    byte[] frame = Frame.build(set,cmd,type,payload,s); history.add("TX "+hex(frame));
+    byte[] frame = Frame.build(set,cmd,type,payload,s); history.add("TX "+describe(frame));
     tx.setValue(frame);
     if(!gatt.writeCharacteristic(tx)) note("Send failed "+set+"/"+cmd);
   }
+  int deviceId(){
+    int v = getPreferences(0).getInt("id",0);
+    if(v==0){ v = new java.security.SecureRandom().nextInt() | 1; getPreferences(0).edit().putInt("id",v).apply(); }
+    return v;
+  }
+  byte[] mac(){
+    String saved = getPreferences(0).getString("mac",null);
+    if(saved==null){
+      byte[] m = new byte[6]; new java.security.SecureRandom().nextBytes(m); m[0]=(byte)((m[0]&0xFC)|0x02);
+      saved = android.util.Base64.encodeToString(m, android.util.Base64.NO_WRAP);
+      getPreferences(0).edit().putString("mac",saved).apply();
+    }
+    return android.util.Base64.decode(saved, android.util.Base64.NO_WRAP);
+  }
   void pair(){
-    boolean paired = getPreferences(0).getBoolean("paired",false);
-    code = new Random().nextInt(10000);
-    byte[] p = new byte[33]; Frame.le(p,0,DEVICE,4); p[4]=6;
-    byte[] mac={0x38,0x34,0x56,0x78,(byte)0x9A,(byte)0xBC}; System.arraycopy(mac,0,p,5,6);
+    boolean paired = getPreferences(0).getBoolean("paired_"+camera,false);
+    code = new java.security.SecureRandom().nextInt(10000);
+    byte[] p = new byte[33]; Frame.le(p,0,deviceId(),4); p[4]=6;
+    System.arraycopy(mac(),0,p,5,6);
     p[26]=(byte)(paired?0:1); Frame.le(p,27,code,2);
-    say(paired?"Reconnecting…":"Approve on the camera. Code "+String.format("%04d",code));
+    status.setText(paired?"Reconnecting…":"Approve on the camera. Code "+String.format("%04d",code));
+    note(paired?"Reconnecting":"Asking the camera to pair");
     send(0,0x19,2,p,seq++);
     ui.removeCallbacks(timeout); ui.postDelayed(timeout,30000);
   }
@@ -138,21 +170,26 @@ public class Main extends Activity {
       if(len<18){ i++; continue; }
       if(b.length-i<len) break;
       byte[] f = Arrays.copyOfRange(b,i,i+len);
-      if(Frame.valid(f)){ if(f[12]!=0x1D || f[13]!=0x02) history.add("RX "+hex(f)); handle(f); i+=len; }
-      else { history.add("Bad checksum "+hex(f)); i++; }
+      if(Frame.valid(f)){ if(f[12]!=0x1D || f[13]!=0x02) history.add("RX "+describe(f)); handle(f); i+=len; }
+      else { history.add("Bad checksum, length "+f.length); i++; }
     }
     rx.reset(); rx.write(b,i,b.length-i);
   }
   static String hex(byte[] b){ StringBuilder s = new StringBuilder(); for(byte x:b) s.append(String.format("%02x",x&255)); return s.toString(); }
+  /** Command set 00 carries pairing data and identifiers, so its contents are never logged. */
+  static String describe(byte[] f){
+    String head = String.format("%02x/%02x ", f[12]&255, f[13]&255);
+    return head + (f[12]==0 ? "(hidden)" : hex(Arrays.copyOfRange(f,14,f.length-4)));
+  }
   void handle(byte[] f){
     int type=f[3]&255, s=(f[8]&255)|((f[9]&255)<<8), set=f[12]&255, cmd=f[13]&255;
     byte[] p = Arrays.copyOfRange(f,14,f.length-4);
     if(set==0 && cmd==0x19){
       if((type&0x20)!=0){ if(p.length>4 && p[4]!=0){ close(); say("Camera refused the connection."); } return; }
       if(p.length<29 || p[26]!=2) return;
-      if(p[27]!=0 || p[28]!=0){ close(); getPreferences(0).edit().clear().apply(); say("Pairing was rejected. Try again."); return; }
-      byte[] a = new byte[9]; Frame.le(a,0,DEVICE,4); send(0,0x19,0x20,a,s);
-      getPreferences(0).edit().putBoolean("paired",true).apply();
+      if(p[27]!=0 || p[28]!=0){ close(); getPreferences(0).edit().remove("paired_"+camera).apply(); say("Pairing was rejected. Try again."); return; }
+      byte[] a = new byte[9]; Frame.le(a,0,deviceId(),4); send(0,0x19,0x20,a,s);
+      getPreferences(0).edit().putBoolean("paired_"+camera,true).apply();
       ready=true; ui.removeCallbacks(timeout); draw(); say("Connected to camera");
       ui.postDelayed(new Runnable(){ public void run(){ send(0x1D,0x05,0,new byte[]{3,20,0,0,0,0},seq++); }},400);
     } else if(set==0x1D && cmd==0x02 && p.length>=38){

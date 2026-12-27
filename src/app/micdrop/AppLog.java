@@ -47,7 +47,7 @@ final class AppLog {
     Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
     if (uri == null) return null;
     try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
-      String header = "Mic Drop 0.2, " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n";
+      String header = "Mic Drop 0.3, " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n";
       out.write((header + read()).getBytes("UTF-8"));
       return name;
     } catch (IOException e) { return null; }
