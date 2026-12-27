@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6
+- Background GPS and motion logging
+- Sessions list and GPX export
+- New Record, Sessions, Audio and Settings pages
+- Camera illustration
+
 ## 0.5
 - Gain slider, low cut and clipping warning
 - Original audio kept when processing is on

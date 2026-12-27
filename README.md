@@ -2,7 +2,8 @@
 
 Android app that controls a DJI Osmo Action 4 over Bluetooth, as the first step toward synced two-mic recording with DJI Mic Minis.
 
-## Status (0.5)
+## Status (0.6)
+- Background GPS and motion logging with GPX export
 - Gain, low cut and clipping warning
 - Connects and pairs with the camera
 - Starts and stops recording, and follows the camera's own record button
@@ -22,7 +23,7 @@ See the top of `build.sh`. Keep your signing key out of the repo.
 Based on DJI's [Osmo-GPS-Controller-Demo](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo).
 
 ## Privacy
-No internet permission and no analytics. The microphone is used while the app is on screen; takes stay on the phone. Bluetooth and location access are used to find the camera. Pairing data is left out of logs.
+No internet permission and no analytics. The microphone is used while the app is on screen; takes stay on the phone. Location is used to find the camera and, during a session, to record your route. Sessions stay on the phone until you export them. Pairing data is left out of logs.
 
 ## Credits
 Protocol based on DJI's demo, MIT License, Copyright (c) 2025 SZ DJI Technology Co., Ltd.

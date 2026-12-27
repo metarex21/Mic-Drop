@@ -9,7 +9,7 @@ public class Main extends Activity {
   BluetoothGatt gatt; BluetoothLeScanner scanner; BluetoothGattCharacteristic tx;
   final ByteArrayOutputStream rx = new ByteArrayOutputStream();
   boolean ready, recording, scanning; int lastState = -1; AppLog history; int seq = 1, code;
-  String camera;
+  String camera; int model;
   final LinkedHashMap<String,BluetoothDevice> cameras = new LinkedHashMap<>();
   final List<String> labels = new ArrayList<>();
 
@@ -34,11 +34,16 @@ public class Main extends Activity {
     TextView title = text("  Mic Drop",24,WHITE); title.setTypeface(null,1); head.addView(title);
     head.addView(text("  v"+AppLog.version(this),12,GREY)); screen.addView(head);
 
-    final LinearLayout home = column(), sound = column();
-    LinearLayout cam = card(home); cam.addView(label("Camera")); camText=text("Not connected",13,GREY); cam.addView(camText);
+    final LinearLayout home = column(), sound = column(), setup = column(); sessions = column();
+    LinearLayout cam = card(home); cam.addView(label("Camera"));
+    camImage = new ImageView(this); camImage.setImageResource(getResources().getIdentifier("camera","drawable",getPackageName())); camImage.setVisibility(View.GONE); cam.addView(camImage,-1,dp(96));
+    camText=text("Not connected",13,GREY); cam.addView(camText);
     connect = pill("Connect", true, new View.OnClickListener(){ public void onClick(View v){
       if(gatt!=null||scanning){ close(); say("Camera disconnected."); } else start(); }}); cam.addView(connect);
-    LinearLayout m = card(home); m.addView(label("Phone mic")); micText=text("",13,GREY); m.addView(micText);
+    LinearLayout gps = card(home); gps.addView(label("GPS")); gpsText=text("Waiting for location",13,GREY); gps.addView(gpsText);
+    speedText = text("0",64,WHITE); speedText.setTypeface(null,1); speedText.setGravity(Gravity.CENTER); home.addView(speedText);
+    gText = text("km/h",14,GREY); gText.setGravity(Gravity.CENTER); home.addView(gText);
+    LinearLayout m = card(sound); m.addView(label("Phone mic")); micText=text("",13,GREY); m.addView(micText);
     meter = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); tint(false); m.addView(meter,-1,dp(12));
     clipText = text("",12,RED); m.addView(clipText);
     timer = text("00:00",48,WHITE); timer.setGravity(Gravity.CENTER); home.addView(timer);
@@ -56,12 +61,13 @@ public class Main extends Activity {
     sound.addView(text("With gain or low cut on, the original audio is saved too.",12,GREY));
     sound.addView(pill("Pair a Bluetooth mic", false, new View.OnClickListener(){ public void onClick(View v){
       startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }}));
-    sound.addView(pill("Save log", false, new View.OnClickListener(){ public void onClick(View v){
+    setup.addView(label("Activity")); setup.addView(text("Sets the fastest speed treated as real when exporting.",12,GREY)); setup.addView(activityPicker());
+    setup.addView(pill("Save log", false, new View.OnClickListener(){ public void onClick(View v){
       String name = history.saveToDownloads();
       Toast.makeText(Main.this, name==null?"Couldn't save the log":"Saved to Downloads: "+name, Toast.LENGTH_LONG).show(); }}));
-    log = text("",11,GREY); sound.addView(log); sound.setVisibility(View.GONE);
+    log = text("",11,GREY); setup.addView(log); sound.setVisibility(View.GONE); setup.setVisibility(View.GONE); sessions.setVisibility(View.GONE);
 
-    LinearLayout pages = column(); pages.addView(home); pages.addView(sound);
+    LinearLayout pages = column(); pages.addView(home); pages.addView(sessions); pages.addView(sound); pages.addView(setup);
     ScrollView sc = new ScrollView(this); sc.addView(pages); screen.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
 
     LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(dp(16),dp(8),dp(8),dp(8));
@@ -70,12 +76,14 @@ public class Main extends Activity {
     rec = new Button(this); rec.setTextSize(13); rec.setAllCaps(false); rec.setTypeface(null,1); rec.setStateListAnimator(null); rec.setPadding(0,0,0,0);
     rec.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ record(); }});
     bar.addView(rec,dp(72),dp(72)); screen.addView(bar);
-    LinearLayout tabs = new LinearLayout(this); final TextView t1=tab("Record"), t2=tab("Sound"); t2.setTextColor(GREY);
-    View.OnClickListener pick = new View.OnClickListener(){ public void onClick(View v){
-      boolean first=v==t1; home.setVisibility(first?View.VISIBLE:View.GONE); sound.setVisibility(first?View.GONE:View.VISIBLE);
-      t1.setTextColor(first?WHITE:GREY); t2.setTextColor(first?GREY:WHITE); }};
-    t1.setOnClickListener(pick); t2.setOnClickListener(pick);
-    tabs.addView(t1,new LinearLayout.LayoutParams(0,dp(48),1)); tabs.addView(t2,new LinearLayout.LayoutParams(0,dp(48),1));
+    LinearLayout tabs = new LinearLayout(this);
+    final LinearLayout[] page = {home,sessions,sound,setup}; final TextView[] tab = new TextView[4];
+    String[] names = {"Record","Sessions","Audio","Settings"};
+    for(int i=0;i<4;i++){ final int at=i; tab[i]=tab(names[i]); tab[i].setTextColor(i==0?WHITE:GREY);
+      tab[i].setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+        for(int k=0;k<4;k++){ page[k].setVisibility(k==at?View.VISIBLE:View.GONE); tab[k].setTextColor(k==at?WHITE:GREY); }
+        if(at==1) listSessions(); }});
+      tabs.addView(tab[i],new LinearLayout.LayoutParams(0,dp(48),1)); }
     screen.addView(tabs); setContentView(screen);
     mic = new Recorder(this, new Recorder.Listener(){
       public void level(int p, boolean clipped){ meter.setProgress(p);
@@ -93,8 +101,8 @@ public class Main extends Activity {
     lowCut.setChecked(prefs.getBoolean("cut",false));
     draw();
   }
-  protected void onStart(){ super.onStart(); openMic(); }
-  protected void onStop(){ if(mic.recording()){ stopAudio(); say("Phone audio stopped because Mic Drop left the screen."); } mic.stop(); super.onStop(); }
+  protected void onStart(){ super.onStart(); openMic(); watch(true); ui.post(refresh); }
+  protected void onStop(){ if(mic.recording()){ stopAudio(); say("Phone audio stopped because Mic Drop left the screen."); } mic.stop(); watch(false); ui.removeCallbacks(refresh); super.onStop(); }
   void openMic(){
     if(checkSelfPermission("android.permission.RECORD_AUDIO")==0) mic.start();
     showMic();
@@ -103,14 +111,69 @@ public class Main extends Activity {
   void startAudio(){
     if(mic.recording()) return;
     if(!mic.beginTake()){ say("Phone audio is not recording. Check the mic."); return; }
-    tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); ui.post(tick); draw();
+    tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); draw();
   }
   void stopAudio(){
     if(!mic.recording()) return;
-    mic.endTake(); ui.removeCallbacks(tick); note("Audio saved "+mic.name+", clipped "+mic.takeClipped); say("Saved "+mic.name); draw();
+    mic.endTake(); note("Audio saved "+mic.name+", clipped "+mic.takeClipped); say("Saved "+mic.name); draw();
   }
-  final Runnable tick = new Runnable(){ public void run(){ long s=(SystemClock.elapsedRealtime()-since)/1000;
-    timer.setText(String.format("%02d:%02d",s/60,s%60)); ui.postDelayed(this,500); }};
+  ImageView camImage; TextView gpsText, speedText, gText; LinearLayout sessions;
+  double liveSpeed, hz; long lastFix;
+  final android.location.LocationListener live = new android.location.LocationListener(){
+    public void onLocationChanged(android.location.Location l){
+      long now=l.getElapsedRealtimeNanos()/1000000;
+      if(lastFix>0 && now>lastFix) hz=1000.0/(now-lastFix); lastFix=now; liveSpeed=l.getSpeed()*3.6;
+      gpsText.setText(String.format("Accuracy %.0f m, updating %.1f times a second",l.getAccuracy(),hz));
+    }
+    public void onProviderEnabled(String p){}
+    public void onProviderDisabled(String p){ gpsText.setText("Turn on Location."); }
+    public void onStatusChanged(String p,int s,Bundle b){}
+  };
+  void watch(boolean on){
+    android.location.LocationManager lm=getSystemService(android.location.LocationManager.class);
+    if(!on) lm.removeUpdates(live);
+    else if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0) lm.requestLocationUpdates("gps",0,0,live);
+  }
+  final Runnable refresh = new Runnable(){ public void run(){
+    boolean stale=SystemClock.elapsedRealtime()-lastFix>5000;
+    speedText.setText(String.valueOf(Math.round(stale?0:liveSpeed)));
+    gText.setText(Telemetry.active?String.format("km/h, peak %.2f g",Telemetry.peakG):"km/h");
+    long s=Telemetry.active?(SystemClock.elapsedRealtime()-Telemetry.since)/1000:0;
+    timer.setText(String.format("%02d:%02d",s/60,s%60)); draw(); ui.postDelayed(this,500);
+  }};
+  Spinner activityPicker(){
+    Spinner p=new Spinner(this); p.setBackground(shape(0xff2a2a2a,12));
+    p.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,ACTIVITIES));
+    p.setSelection(getSharedPreferences("sound",0).getInt("activity",0));
+    p.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+      public void onItemSelected(AdapterView<?> a,View v,int i,long id){ getSharedPreferences("sound",0).edit().putInt("activity",i).apply(); }
+      public void onNothingSelected(AdapterView<?> a){} });
+    return p;
+  }
+  static final String[] ACTIVITIES={"Karting (up to 120 km/h)","Cycling (up to 100 km/h)","Trekking (up to 25 km/h)","Other (up to 350 km/h)"};
+  static final double[] LIMITS={120,100,25,350};
+  void listSessions(){
+    sessions.removeAllViews(); sessions.addView(label("Sessions"));
+    java.io.File[] files=Telemetry.folder(this).listFiles();
+    if(files==null || files.length==0){ sessions.addView(text("Your recordings will appear here.",13,GREY)); return; }
+    java.util.Arrays.sort(files,java.util.Collections.reverseOrder());
+    for(final java.io.File f:files)
+      sessions.addView(pill(f.getName().replace("session-","").replace(".csv","")+"   Export GPX",false,new View.OnClickListener(){ public void onClick(View v){
+        if(Telemetry.active){ say("Stop recording before exporting."); return; }
+        String result;
+        try { result=Telemetry.exportGpx(Main.this,f,LIMITS[getSharedPreferences("sound",0).getInt("activity",0)]); }
+        catch(Exception e){ result="Export failed: "+e.getMessage(); }
+        new AlertDialog.Builder(Main.this).setMessage(result).setPositiveButton("OK",null).show(); }}));
+  }
+  boolean startSession(){
+    if(Telemetry.active) return true;
+    if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")!=0){
+      requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION","android.permission.RECORD_AUDIO","android.permission.POST_NOTIFICATIONS"},2);
+      say("Allow precise location, then tap Record."); return false; }
+    try { startForegroundService(new Intent(this,Telemetry.class)); } catch(Exception e){ say("Couldn't start logging."); return false; }
+    note("Session started"); return true;
+  }
+  void stopSession(){ stopAudio(); if(Telemetry.active){ stopService(new Intent(this,Telemetry.class)); say("Session saved."); } }
   static final int BG=0xff000000, CARD=0xff121212, WHITE=0xffffffff, GREY=0xffa7a7a7, MINT=0xff5ee6b5, RED=0xffff453a;
   SeekBar gain; Switch lowCut; TextView clipText;
   int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density); }
@@ -128,7 +191,8 @@ public class Main extends Activity {
   void say(final String s){ ui.post(new Runnable(){ public void run(){ status.setText(s); note(s); }}); }
   void note(final String s){ history.add(s); ui.post(new Runnable(){ public void run(){ log.setText("Last event: "+s); }}); }
   void draw(){
-    boolean audio = mic!=null && mic.recording(), on = recording || audio, usable = ready||on;
+    boolean audio = mic!=null && mic.recording(), on = recording || audio || Telemetry.active, usable = true;
+    camImage.setVisibility(ready?View.VISIBLE:View.GONE);
     rec.setBackground(shape(!usable?0xff404040: on?RED:MINT, on?16:36)); rec.setEnabled(usable);
     rec.setTextColor(usable&&!on?BG:WHITE); rec.setText(on?"Stop":"Record");
     connect.setText(scanning?"Cancel":gatt!=null?"Disconnect":"Connect");
@@ -149,6 +213,7 @@ public class Main extends Activity {
     ui.postDelayed(choose, 6000);
   }
   public void onRequestPermissionsResult(int r,String[] p,int[] g){
+    watch(true); if(r==2){ openMic(); return; }
     for(int x:g) if(x!=0){ say("Allow Nearby devices, Location and Microphone in app settings."); return; }
     if(g.length>0){ openMic(); start(); }
   }
@@ -241,14 +306,12 @@ public class Main extends Activity {
     ui.removeCallbacks(timeout); ui.postDelayed(timeout,30000);
   }
   void record(){
-    if(recording || mic.recording()){ stopAudio(); if(ready && recording) command(1); return; }
-    if(!mic.ready()){
-      new AlertDialog.Builder(this).setTitle("No external mic").setMessage("Phone audio will not be recorded.")
-        .setPositiveButton("Record camera only", new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){ command(0); }})
-        .setNegativeButton("Cancel",null).show(); return;
-    }
-    startAudio(); command(0);
-    ui.postDelayed(new Runnable(){ public void run(){ if(ready && !recording && mic.recording()) say("The camera hasn't started. Check it. Phone audio is still recording."); }},5000);
+    if(recording || mic.recording() || Telemetry.active){ stopSession(); if(ready && recording) command(1); return; }
+    if(!startSession()) return;
+    if(mic.ready()) startAudio();
+    say(mic.ready()?"Recording":"Logging. No external mic, so no phone audio.");
+    if(ready){ command(0);
+      ui.postDelayed(new Runnable(){ public void run(){ if(ready && !recording && Telemetry.active) say("The camera hasn't started. Check it."); }},5000); }
   }
   void command(int stop){
     byte[] p = new byte[9]; Frame.le(p,0,0x33FF0000,4); p[4]=(byte)stop;
@@ -281,6 +344,8 @@ public class Main extends Activity {
       if((type&0x20)!=0){ if(p.length>4 && p[4]!=0){ close(); say("Camera refused the connection."); } return; }
       if(p.length<29 || p[26]!=2) return;
       if(p[27]!=0 || p[28]!=0){ close(); getPreferences(0).edit().remove("paired_"+camera).apply(); say("Pairing was rejected. Try again."); return; }
+      model = (p[0]&255)|((p[1]&255)<<8); if(model==0) model=(p[2]&255)|((p[3]&255)<<8);
+      history.add("Camera model code "+Integer.toHexString(model));
       byte[] a = new byte[9]; Frame.le(a,0,deviceId(),4); send(0,0x19,0x20,a,s);
       getPreferences(0).edit().putBoolean("paired_"+camera,true).apply();
       ready=true; ui.removeCallbacks(timeout); draw(); say("Connected to camera");
@@ -288,8 +353,8 @@ public class Main extends Activity {
     } else if(set==0x1D && cmd==0x02 && p.length>=38){
       if((p[1]&255)!=lastState){ lastState=p[1]&255; history.add("Camera mode "+(p[0]&255)+", state "+lastState); }
       boolean now = p[1]==3;
-      if(now!=recording){ recording=now; note(now?"Camera started recording":"Camera stopped recording"); if(now) startAudio(); else stopAudio(); draw(); }
-      camText.setText((recording?"Recording":"Ready")+", battery "+(p[37]&255)+"%");
+      if(now!=recording){ recording=now; note(now?"Camera started recording":"Camera stopped recording"); if(now){ startSession(); startAudio(); } else stopSession(); draw(); }
+      camText.setText((model==0xFF33?"Osmo Action 4":model==0xFF44?"Osmo Action 5 Pro":model==0xFF55?"Osmo Action 6":"DJI camera")+(recording?" recording":" ready")+", battery "+(p[37]&255)+"%");
     } else if(set==0x1D && cmd==0x03 && p.length>0) note("Camera reply to record command: "+(p[0]&255));
   }
 }
