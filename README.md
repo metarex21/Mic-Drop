@@ -2,7 +2,7 @@
 
 Android app that controls a DJI Osmo Action 4 over Bluetooth, as the first step toward synced two-mic recording with DJI Mic Minis.
 
-## Status (0.7)
+## Status (0.8)
 - VBO and FIT export, g-force calibration, audio with the screen locked
 - Background GPS and motion logging with GPX export
 - Gain, low cut and clipping warning

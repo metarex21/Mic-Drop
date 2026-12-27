@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8
+- GPS status with satellite count, permission button and no-fix warning
+- Sessions shown as cards with date, stats and route; rename
+
 ## 0.7
 - Record audio toggle; phone mic as last choice
 - Audio continues with the screen locked

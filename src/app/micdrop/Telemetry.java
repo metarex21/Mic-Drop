@@ -6,7 +6,7 @@ import java.io.*; import java.text.SimpleDateFormat; import java.util.*;
 
 /** Foreground service that logs GPS and motion, so a session survives the screen turning off. */
 public class Telemetry extends Service implements LocationListener, SensorEventListener {
-  static volatile boolean active; static volatile long since; static volatile double speed, peakG;
+  static volatile boolean active; static volatile long since; static volatile double speed, peakG; static volatile boolean hadAudio, hadCamera; private int activity;
   private PrintWriter out; private PowerManager.WakeLock wake; private long lastMotion; private double fixPeak; private final double[] sum=new double[3]; private int count;
 
   static File folder(Context c){ File f=new File(c.getFilesDir(),"sessions"); f.mkdirs(); return f; }
@@ -28,11 +28,13 @@ public class Telemetry extends Service implements LocationListener, SensorEventL
       sm.registerListener(this,sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION),40000);
       wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"micdrop:log"); wake.acquire(6*3600000L);
       String cal=getSharedPreferences("sound",0).getString("cal",null); if(cal!=null && i!=null && i.getBooleanExtra("vehicle",true)) out.println("C,"+cal);
+      activity=getSharedPreferences("sound",0).getInt("activity",0); meta();
       active=true; since=SystemClock.elapsedRealtime(); speed=0; peakG=0;
     } catch(Exception e){ new AppLog(this).add("Telemetry failed: "+e); stopSelf(); }
     return START_NOT_STICKY;
   }
   private int type(Intent i){ return i!=null && i.getBooleanExtra("mic",false) ? 8|128 /* location, microphone */ : 8; }
+  private void meta(){ out.println("M,"+activity+","+(hadAudio?1:0)+","+(hadCamera?1:0)); out.flush(); }
   public void onLocationChanged(Location l){
     speed=l.getSpeed()*3.6;
     int n=Math.max(1,count);
@@ -53,7 +55,7 @@ public class Telemetry extends Service implements LocationListener, SensorEventL
   public void onDestroy(){
     if(active){
       getSystemService(LocationManager.class).removeUpdates(this); getSystemService(SensorManager.class).unregisterListener(this);
-      out.close(); if(wake.isHeld()) wake.release(); active=false;
+      meta(); out.close(); if(wake.isHeld()) wake.release(); active=false;
     }
   }
 

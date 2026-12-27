@@ -40,7 +40,9 @@ public class Main extends Activity {
     camText=text("Not connected",13,GREY); cam.addView(camText);
     connect = pill("Connect", true, new View.OnClickListener(){ public void onClick(View v){
       if(gatt!=null||scanning){ close(); say("Camera disconnected."); } else start(); }}); cam.addView(connect);
-    LinearLayout gps = card(home); gps.addView(label("GPS")); gpsText=text("Waiting for location",13,GREY); gps.addView(gpsText);
+    LinearLayout gps = card(home); gps.addView(label("GPS")); gpsText=text("Checking location…",13,GREY); gps.addView(gpsText);
+    gpsFix=pill("Allow location",true,new View.OnClickListener(){ public void onClick(View v){
+      if(fine()) startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)); else askLocation(); }}); gps.addView(gpsFix);
     audioHome=audioSwitch(); home.addView(audioHome,-1,dp(48)); sourceText=text("",12,GREY); home.addView(sourceText);
     gDir=text("",12,GREY); home.addView(gDir); home.addView(pill("Calibrate g-force",false,new View.OnClickListener(){ public void onClick(View v){ calibrate(); }}));
     speedText = text("0",64,WHITE); speedText.setTypeface(null,1); speedText.setGravity(Gravity.CENTER); home.addView(speedText);
@@ -91,7 +93,7 @@ public class Main extends Activity {
         for(int k=0;k<4;k++){ page[k].setVisibility(k==at?View.VISIBLE:View.GONE); tab[k].setTextColor(k==at?WHITE:GREY); }
         if(at==1) listSessions(); }});
       tabs.addView(tab[i],new LinearLayout.LayoutParams(0,dp(48),1)); }
-    screen.addView(tabs); setContentView(screen);
+    screen.addView(tabs); setContentView(screen); if(b==null && !fine()) askLocation();
     mic = new Recorder(this, new Recorder.Listener(){
       public void level(int p, boolean clipped){ meter.setProgress(p);
         if(clipped){ tint(true); clipText.setText("Clipped. Lower the gain on the mic or here."); } }
@@ -121,7 +123,7 @@ public class Main extends Activity {
     if(mic.recording() || !wantAudio()) return;
     if(!mic.ready()) openMic();
     if(!mic.beginTake()){ say("Phone audio is not recording. Check the mic."); return; }
-    tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); draw();
+    tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); Telemetry.hadAudio=true; note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); draw();
   }
   void stopAudio(){
     if(!mic.recording()) return;
@@ -129,24 +131,44 @@ public class Main extends Activity {
   }
   ImageView camImage; TextView gpsText, speedText, gText; LinearLayout sessions;
   double liveSpeed, hz; long lastFix;
+  Button gpsFix; int used, seen; float accuracy; String gpsState="";
+  boolean fine(){ return checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0; }
+  boolean hasFix(){ return lastFix>0 && SystemClock.elapsedRealtime()-lastFix<5000; }
+  void askLocation(){ requestPermissions(new String[]{"android.permission.ACCESS_FINE_LOCATION","android.permission.ACCESS_COARSE_LOCATION"},3); }
   final android.location.LocationListener live = new android.location.LocationListener(){
     public void onLocationChanged(android.location.Location l){
       long now=l.getElapsedRealtimeNanos()/1000000;
-      if(lastFix>0 && now>lastFix) hz=1000.0/(now-lastFix); lastFix=now; liveSpeed=l.getSpeed()*3.6;
-      gpsText.setText(String.format("Accuracy %.0f m, updating %.1f times a second",l.getAccuracy(),hz));
+      if(lastFix>0 && now>lastFix) hz=1000.0/(now-lastFix); lastFix=now; liveSpeed=l.getSpeed()*3.6; accuracy=l.getAccuracy();
     }
     public void onProviderEnabled(String p){}
-    public void onProviderDisabled(String p){ gpsText.setText("Turn on Location."); }
+    public void onProviderDisabled(String p){}
     public void onStatusChanged(String p,int s,Bundle b){}
+  };
+  final android.location.GnssStatus.Callback satellites = new android.location.GnssStatus.Callback(){
+    public void onSatelliteStatusChanged(android.location.GnssStatus g){
+      seen=g.getSatelliteCount(); used=0; for(int i=0;i<seen;i++) if(g.usedInFix(i)) used++;
+    }
   };
   void watch(boolean on){
     android.location.LocationManager lm=getSystemService(android.location.LocationManager.class);
-    if(!on) lm.removeUpdates(live);
-    else if(checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0) lm.requestLocationUpdates("gps",0,0,live);
+    lm.removeUpdates(live); lm.unregisterGnssStatusCallback(satellites);
+    if(on && fine()) try { lm.requestLocationUpdates("gps",0,0,live); lm.registerGnssStatusCallback(satellites,ui); }
+    catch(Exception e){ note("GPS start failed: "+e); }
+  }
+  void showGps(){
+    boolean enabled=getSystemService(android.location.LocationManager.class).isProviderEnabled("gps");
+    String state, detail; String button=null;
+    if(!fine()){ boolean rough=checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0;
+      state=rough?"Only approximate location allowed":"Location permission needed"; detail=state+(rough?". Choose Precise.":"."); button="Allow precise location"; }
+    else if(!enabled){ state=detail="Location is turned off"; button="Turn on Location"; }
+    else if(!hasFix()){ state="Searching"; detail="Searching: "+used+" of "+seen+" satellites in use. Go outside with a clear view of the sky."; }
+    else { state="Fix"; detail=String.format("Fix: %.0f m accuracy, %.1f updates a second, %d satellites",accuracy,hz,used); }
+    gpsText.setText(detail); gpsFix.setVisibility(button==null?View.GONE:View.VISIBLE); if(button!=null) gpsFix.setText(button);
+    if(!state.equals(gpsState)){ gpsState=state; history.add("GPS: "+state+", satellites "+used+"/"+seen); }
   }
   final Runnable refresh = new Runnable(){ public void run(){
     boolean stale=SystemClock.elapsedRealtime()-lastFix>5000;
-    speedText.setText(String.valueOf(Math.round(stale?0:liveSpeed)));
+    showGps(); speedText.setText(String.valueOf(Math.round(stale?0:liveSpeed)));
     gText.setText(Telemetry.active?String.format("km/h, peak %.2f g",Telemetry.peakG):"km/h");
     long s=Telemetry.active?(SystemClock.elapsedRealtime()-Telemetry.since)/1000:0;
     timer.setText(String.format("%02d:%02d",s/60,s%60)); draw(); ui.postDelayed(this,500);
@@ -162,24 +184,11 @@ public class Main extends Activity {
   }
   static final String[] ACTIVITIES={"Karting (up to 120 km/h)","Cycling (up to 100 km/h)","Trekking (up to 25 km/h)","Other (up to 350 km/h)"};
   static final double[] LIMITS={120,100,25,350};
-  void listSessions(){
-    sessions.removeAllViews(); sessions.addView(label("Sessions"));
-    java.io.File[] files=Telemetry.folder(this).listFiles();
-    if(files==null || files.length==0){ sessions.addView(text("Your recordings will appear here.",13,GREY)); return; }
-    java.util.Arrays.sort(files,java.util.Collections.reverseOrder());
-    for(final java.io.File f:files)
-      sessions.addView(pill(f.getName().replace("session-","").replace(".csv",""),false,new View.OnClickListener(){ public void onClick(View v){
-        if(Telemetry.active){ say("Stop recording first."); return; }
-        new AlertDialog.Builder(Main.this).setItems(new String[]{"Export GPX","Export VBO","Export FIT","Delete session"},new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){
-          if(i<3) export(f,new String[]{"gpx","vbo","fit"}[i]);
-          else new AlertDialog.Builder(Main.this).setMessage("Delete this session?").setNegativeButton("Cancel",null)
-            .setPositiveButton("Delete",new DialogInterface.OnClickListener(){ public void onClick(DialogInterface x,int y){ f.delete(); listSessions(); }}).show();
-        }}).show(); }}));
-  }
-  void export(java.io.File f,String type){
+  void listSessions(){ Sessions.show(this,sessions); }
+  void export(java.io.File f,String type,double limit){
     SharedPreferences pr=getSharedPreferences("sound",0);
     try {
-      List<double[]> pts=Formats.read(f,LIMITS[pr.getInt("activity",0)],pr.getInt("offset",0)*1000L);
+      List<double[]> pts=Formats.read(f,limit,pr.getInt("offset",0)*1000L);
       if(pts.isEmpty()){ say("No usable GPS points in this session."); return; }
       byte[] bytes=type.equals("gpx")?Formats.gpx(pts):type.equals("vbo")?Formats.vbo(pts):Formats.fit(pts);
       String name=f.getName().replace(".csv","."+type);
@@ -253,10 +262,11 @@ public class Main extends Activity {
       .putExtra("vehicle",getSharedPreferences("sound",0).getInt("activity",0)!=2);
     if(!asked && !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())){ asked=true;
       new AlertDialog.Builder(this).setMessage("Samsung may stop long recordings. After this session, set Mic Drop's battery use to Unrestricted in Settings here.").setPositiveButton("OK",null).show(); }
+    Telemetry.hadAudio=false; Telemetry.hadCamera=ready;
     try { startForegroundService(service); } catch(Exception e){ say("Couldn't start logging."); return false; }
     note("Session started"); return true;
   }
-  boolean visible;
+  boolean visible, anyway;
   void stopSession(){ stopAudio(); if(!visible && mic!=null) mic.stop(); if(Telemetry.active){ stopService(new Intent(this,Telemetry.class)); say("Session saved."); } }
   static final int BG=0xff000000, CARD=0xff121212, WHITE=0xffffffff, GREY=0xffa7a7a7, MINT=0xff5ee6b5, RED=0xffff453a;
   SeekBar gain; Switch lowCut; TextView clipText;
@@ -298,7 +308,8 @@ public class Main extends Activity {
     ui.postDelayed(choose, 6000);
   }
   public void onRequestPermissionsResult(int r,String[] p,int[] g){
-    watch(true); if(r==2){ openMic(); return; }
+    watch(true); if(r==3){ if(!fine() && !shouldShowRequestPermissionRationale("android.permission.ACCESS_FINE_LOCATION")) battery(); return; }
+    if(r==2){ openMic(); return; }
     for(int x:g) if(x!=0){ say("Allow Nearby devices, Location and Microphone in app settings."); return; }
     if(g.length>0){ openMic(); start(); }
   }
@@ -394,7 +405,11 @@ public class Main extends Activity {
   }
   void record(){
     if(recording || mic.recording() || Telemetry.active){ stopSession(); if(ready && recording) command(1); return; }
-    if(!startSession()) return;
+    if(fine() && !hasFix() && !anyway){
+      new AlertDialog.Builder(this).setTitle("No GPS fix yet").setMessage("Your route and speed will be missing until GPS connects.")
+        .setPositiveButton("Record anyway",new DialogInterface.OnClickListener(){ public void onClick(DialogInterface d,int i){ anyway=true; record(); }})
+        .setNegativeButton("Wait",null).show(); return; }
+    anyway=false; if(!startSession()) return;
     retries=0; startAudio();
     say(mic.recording()?"Recording":"Logging without phone audio.");
     if(ready){ command(0);
