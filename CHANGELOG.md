@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5
+- Gain slider, low cut and clipping warning
+- Original audio kept when processing is on
+- Temporary logo, new two-tab interface
+
+## 0.4.1
+- Version shown next to the app name
+
 ## 0.4
 - Phone audio from USB receiver or Bluetooth mic, with level meter
 - Camera button also starts and stops phone audio

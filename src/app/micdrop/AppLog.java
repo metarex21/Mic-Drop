@@ -22,6 +22,11 @@ final class AppLog {
     if (file.length() > MAX_BYTES) file.delete();
   }
 
+  static String version(Context c) {
+    try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; }
+    catch (Exception e) { return "?"; }
+  }
+
   synchronized void add(String line) {
     String time = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
     try (Writer w = new OutputStreamWriter(new FileOutputStream(file, true), "UTF-8")) {
@@ -47,7 +52,7 @@ final class AppLog {
     Uri uri = context.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
     if (uri == null) return null;
     try (OutputStream out = context.getContentResolver().openOutputStream(uri)) {
-      String header = "Mic Drop 0.4, " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n";
+      String header = "Mic Drop " + version(context) + ", " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\n";
       out.write((header + read()).getBytes("UTF-8"));
       return name;
     } catch (IOException e) { return null; }

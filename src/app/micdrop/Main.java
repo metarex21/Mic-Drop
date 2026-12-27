@@ -26,33 +26,60 @@ public class Main extends Activity {
         if(old!=null) old.uncaughtException(t,e);
       }});
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    getWindow().setStatusBarColor(0xff000000); getWindow().setNavigationBarColor(0xff000000);
-    LinearLayout root = new LinearLayout(this); root.setOrientation(1); root.setPadding(dp(24),dp(32),dp(24),dp(16));
-    root.setBackgroundColor(0xff000000);
-    TextView title = text("Mic Drop",28,0xffffffff); title.setTypeface(null,1); root.addView(title);
-    status = text("Turn on your Action 4, then connect.",14,0xff8b919b); root.addView(status);
-    LinearLayout cam = card(root); cam.addView(text("Camera",16,0xffffffff)); camText=text("Not connected",13,0xff8b919b); cam.addView(camText);
-    connect = pill("Connect", new View.OnClickListener(){ public void onClick(View v){
-      if(gatt!=null||scanning){ close(); camText.setText("Not connected"); say("Camera disconnected."); } else start(); }});
-    cam.addView(connect);
-    LinearLayout m = card(root); m.addView(text("Phone mic",16,0xffffffff)); micText=text("",13,0xff8b919b); m.addView(micText);
-    meter = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-    meter.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff5ee6b5)); m.addView(meter,-1,dp(12));
-    m.addView(pill("Pair a Bluetooth mic", new View.OnClickListener(){ public void onClick(View v){
+    getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
+    final SharedPreferences prefs = getSharedPreferences("sound",0);
+    LinearLayout screen = column(); screen.setBackgroundColor(BG); screen.setPadding(dp(16),dp(16),dp(16),dp(8));
+    LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
+    ImageView logo = new ImageView(this); logo.setImageResource(getApplicationInfo().icon); head.addView(logo,dp(40),dp(40));
+    TextView title = text("  Mic Drop",24,WHITE); title.setTypeface(null,1); head.addView(title);
+    head.addView(text("  v"+AppLog.version(this),12,GREY)); screen.addView(head);
+
+    final LinearLayout home = column(), sound = column();
+    LinearLayout cam = card(home); cam.addView(label("Camera")); camText=text("Not connected",13,GREY); cam.addView(camText);
+    connect = pill("Connect", true, new View.OnClickListener(){ public void onClick(View v){
+      if(gatt!=null||scanning){ close(); say("Camera disconnected."); } else start(); }}); cam.addView(connect);
+    LinearLayout m = card(home); m.addView(label("Phone mic")); micText=text("",13,GREY); m.addView(micText);
+    meter = new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); tint(false); m.addView(meter,-1,dp(12));
+    clipText = text("",12,RED); m.addView(clipText);
+    timer = text("00:00",48,WHITE); timer.setGravity(Gravity.CENTER); home.addView(timer);
+
+    LinearLayout g = card(sound); g.addView(label("Gain")); final TextView gainText=text("",13,GREY); g.addView(gainText);
+    gain = new SeekBar(this); gain.setMax(24); g.addView(gain,-1,dp(40));
+    gain.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+      public void onProgressChanged(SeekBar b,int v,boolean user){ int db=v-12; gainText.setText((db>0?"+":"")+db+" dB");
+        mic.gainDb=db; prefs.edit().putInt("gain",db).apply(); }
+      public void onStartTrackingTouch(SeekBar b){} public void onStopTrackingTouch(SeekBar b){} });
+    LinearLayout f = card(sound); lowCut = new Switch(this); lowCut.setText("Low cut (reduce rumble)"); lowCut.setTextColor(WHITE); lowCut.setTextSize(16);
+    f.addView(lowCut,-1,dp(48));
+    lowCut.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){
+      public void onCheckedChanged(CompoundButton b,boolean on){ mic.lowCut=on; prefs.edit().putBoolean("cut",on).apply(); }});
+    sound.addView(text("With gain or low cut on, the original audio is saved too.",12,GREY));
+    sound.addView(pill("Pair a Bluetooth mic", false, new View.OnClickListener(){ public void onClick(View v){
       startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }}));
-    timer = text("00:00",40,0xffffffff); timer.setGravity(Gravity.CENTER); root.addView(timer);
-    rec = new Button(this); rec.setTextSize(18); rec.setTextColor(0xffffffff); rec.setAllCaps(false); rec.setStateListAnimator(null);
-    rec.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ record(); }});
-    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(112),dp(112)); lp.gravity=Gravity.CENTER_HORIZONTAL; lp.setMargins(0,dp(8),0,dp(16));
-    root.addView(rec,lp);
-    root.addView(pill("Save log", new View.OnClickListener(){ public void onClick(View v){
+    sound.addView(pill("Save log", false, new View.OnClickListener(){ public void onClick(View v){
       String name = history.saveToDownloads();
       Toast.makeText(Main.this, name==null?"Couldn't save the log":"Saved to Downloads: "+name, Toast.LENGTH_LONG).show(); }}));
-    log = text("",10,0xff555b66); root.addView(log);
-    ScrollView sc = new ScrollView(this); sc.setFillViewport(true); sc.setBackgroundColor(0xff000000); sc.addView(root);
-    setContentView(sc);
+    log = text("",11,GREY); sound.addView(log); sound.setVisibility(View.GONE);
+
+    LinearLayout pages = column(); pages.addView(home); pages.addView(sound);
+    ScrollView sc = new ScrollView(this); sc.addView(pages); screen.addView(sc,new LinearLayout.LayoutParams(-1,0,1));
+
+    LinearLayout bar = new LinearLayout(this); bar.setGravity(Gravity.CENTER_VERTICAL); bar.setPadding(dp(16),dp(8),dp(8),dp(8));
+    bar.setBackground(shape(0xff282828,12));
+    status = text("Turn on your Action 4, then connect.",13,WHITE); bar.addView(status,new LinearLayout.LayoutParams(0,-2,1));
+    rec = new Button(this); rec.setTextSize(13); rec.setAllCaps(false); rec.setTypeface(null,1); rec.setStateListAnimator(null); rec.setPadding(0,0,0,0);
+    rec.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ record(); }});
+    bar.addView(rec,dp(72),dp(72)); screen.addView(bar);
+    LinearLayout tabs = new LinearLayout(this); final TextView t1=tab("Record"), t2=tab("Sound"); t2.setTextColor(GREY);
+    View.OnClickListener pick = new View.OnClickListener(){ public void onClick(View v){
+      boolean first=v==t1; home.setVisibility(first?View.VISIBLE:View.GONE); sound.setVisibility(first?View.GONE:View.VISIBLE);
+      t1.setTextColor(first?WHITE:GREY); t2.setTextColor(first?GREY:WHITE); }};
+    t1.setOnClickListener(pick); t2.setOnClickListener(pick);
+    tabs.addView(t1,new LinearLayout.LayoutParams(0,dp(48),1)); tabs.addView(t2,new LinearLayout.LayoutParams(0,dp(48),1));
+    screen.addView(tabs); setContentView(screen);
     mic = new Recorder(this, new Recorder.Listener(){
-      public void level(int p){ meter.setProgress(p); }
+      public void level(int p, boolean clipped){ meter.setProgress(p);
+        if(clipped){ tint(true); clipText.setText("Clipped. Lower the gain on the mic or here."); } }
       public void failed(String why){ stopAudio(); mic.stop(); showMic(); draw(); say(why); }});
     ((android.media.AudioManager)getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(new android.media.AudioDeviceCallback(){
       public void onAudioDevicesAdded(android.media.AudioDeviceInfo[] d){
@@ -62,6 +89,8 @@ public class Main extends Activity {
         for(android.media.AudioDeviceInfo x:d) if(x.isSource() && (Recorder.usb(x)||Recorder.bt(x))){
           if(mic.present()) return; boolean lost=mic.recording(); stopAudio(); openMic(); if(lost) say("A mic disconnected. Phone audio stopped and was saved."); return; }
       }}, ui);
+    int saved=prefs.getInt("gain",0); gain.setProgress(saved==-12?1:0); gain.setProgress(saved+12); mic.gainDb=prefs.getInt("gain",0);
+    lowCut.setChecked(prefs.getBoolean("cut",false));
     draw();
   }
   protected void onStart(){ super.onStart(); openMic(); }
@@ -74,31 +103,37 @@ public class Main extends Activity {
   void startAudio(){
     if(mic.recording()) return;
     if(!mic.beginTake()){ say("Phone audio is not recording. Check the mic."); return; }
-    since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name); say("Recording to Music/Mic Drop"); ui.post(tick); draw();
+    tint(false); clipText.setText(""); since=SystemClock.elapsedRealtime(); note("Audio started "+mic.name+", gain "+mic.gainDb+" dB, low cut "+mic.lowCut); say("Recording to Music/Mic Drop"); ui.post(tick); draw();
   }
   void stopAudio(){
     if(!mic.recording()) return;
-    mic.endTake(); ui.removeCallbacks(tick); note("Audio saved "+mic.name); say("Saved "+mic.name); draw();
+    mic.endTake(); ui.removeCallbacks(tick); note("Audio saved "+mic.name+", clipped "+mic.takeClipped); say("Saved "+mic.name); draw();
   }
   final Runnable tick = new Runnable(){ public void run(){ long s=(SystemClock.elapsedRealtime()-since)/1000;
     timer.setText(String.format("%02d:%02d",s/60,s%60)); ui.postDelayed(this,500); }};
+  static final int BG=0xff000000, CARD=0xff121212, WHITE=0xffffffff, GREY=0xffa7a7a7, MINT=0xff5ee6b5, RED=0xffff453a;
+  SeekBar gain; Switch lowCut; TextView clipText;
   int dp(int v){ return (int)(v*getResources().getDisplayMetrics().density); }
   GradientDrawable shape(int color,int radius){ GradientDrawable d=new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d; }
-  LinearLayout card(LinearLayout root){ LinearLayout c=new LinearLayout(this); c.setOrientation(1); c.setPadding(dp(16),dp(8),dp(16),dp(12));
-    c.setBackground(shape(0xff16181c,16)); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.setMargins(0,dp(8),0,dp(4)); root.addView(c,p); return c; }
-  Button pill(String label,View.OnClickListener l){ Button b=new Button(this); b.setText(label); b.setAllCaps(false); b.setTextColor(0xffffffff);
-    b.setBackground(shape(0xff2a2e35,24)); b.setStateListAnimator(null); b.setOnClickListener(l);
-    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(44)); p.topMargin=dp(8); b.setLayoutParams(p); return b; }
-  TextView text(String s,int size,int color){ TextView t=new TextView(this); t.setText(s); t.setTextSize(size);
-    t.setTextColor(color); t.setPadding(0,dp(4),0,dp(4)); return t; }
+  LinearLayout column(){ LinearLayout c=new LinearLayout(this); c.setOrientation(1); return c; }
+  LinearLayout card(LinearLayout root){ LinearLayout c=column(); c.setPadding(dp(16),dp(12),dp(16),dp(12)); c.setBackground(shape(CARD,12));
+    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2); p.topMargin=dp(12); root.addView(c,p); return c; }
+  Button pill(String s,boolean primary,View.OnClickListener l){ Button b=new Button(this); b.setText(s); b.setAllCaps(false); b.setTypeface(null,1);
+    b.setTextColor(primary?BG:WHITE); b.setBackground(shape(primary?MINT:0xff2a2a2a,24)); b.setStateListAnimator(null); b.setOnClickListener(l);
+    LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48)); p.topMargin=dp(12); b.setLayoutParams(p); return b; }
+  TextView text(String s,int size,int color){ TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setTextColor(color); t.setPadding(0,dp(4),0,dp(4)); return t; }
+  TextView label(String s){ TextView t=text(s,18,WHITE); t.setTypeface(null,1); return t; }
+  TextView tab(String s){ TextView t=text(s,14,WHITE); t.setTypeface(null,1); t.setGravity(Gravity.CENTER); return t; }
+  void tint(boolean clipped){ meter.setProgressTintList(android.content.res.ColorStateList.valueOf(clipped?RED:MINT)); }
   void say(final String s){ ui.post(new Runnable(){ public void run(){ status.setText(s); note(s); }}); }
-  void note(final String s){ history.add(s); ui.post(new Runnable(){ public void run(){ log.setText(s); }}); }
+  void note(final String s){ history.add(s); ui.post(new Runnable(){ public void run(){ log.setText("Last event: "+s); }}); }
   void draw(){
-    boolean on = recording || (mic!=null && mic.recording()), usable = ready||on;
-    GradientDrawable d = shape(usable?0xffff453a:0xff2a2e35, on?28:56); d.setStroke(dp(6),0xffffffff);
-    rec.setBackground(d); rec.setEnabled(usable); rec.setText(on?"Stop":"Record");
+    boolean audio = mic!=null && mic.recording(), on = recording || audio, usable = ready||on;
+    rec.setBackground(shape(!usable?0xff404040: on?RED:MINT, on?16:36)); rec.setEnabled(usable);
+    rec.setTextColor(usable&&!on?BG:WHITE); rec.setText(on?"Stop":"Record");
     connect.setText(scanning?"Cancel":gatt!=null?"Disconnect":"Connect");
     if(!ready) camText.setText("Not connected");
+    gain.setEnabled(!audio); lowCut.setEnabled(!audio);
   }
 
   void start(){
